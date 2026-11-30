@@ -1,0 +1,435 @@
+\documentclass[conference, a4paper]{IEEEtran}
+
+\usepackage{iftex}
+\ifPDFTeX
+  \usepackage[T1]{fontenc}
+  \usepackage[utf8]{inputenc}
+\fi
+
+\usepackage{cite}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{array}
+\usepackage{url}
+\usepackage[hidelinks]{hyperref}
+
+\begin{document}
+
+\title{Comparative Evaluation of Compact Convolutional Networks and Transfer Learning for Three-Class Onion Quality Grading Under Extreme Data Scarcity}
+
+\author{\IEEEauthorblockN{Ganta Gangadhar}
+\IEEEauthorblockA{Department of Computer Science and Engineering\\
+Lovely Professional University\\
+Phagwara, India\\
+g.gangadhar102005@gmail.com}}
+
+\maketitle
+
+\begin{abstract}
+Automated visual inspection of postharvest bulb crops requires reliable separation of marketable produce from physically damaged or physiologically sprouted units prior to storage and distribution. Under practical field collection constraints, small prototype datasets often exhibit heterogeneous image containers, exact file duplication across acquisitions, and severe sample scarcity that destabilize naive neural training pipelines. This study investigates three-category visual onion quality grading across acceptable, damaged, and sprouted classes by comparing a lightweight three-block convolutional neural network trained from scratch against a frozen ImageNet-pretrained MobileNetV2 feature extractor. To eliminate split contamination and format-induced ingestion failures, the preprocessing pipeline performs SHA-256 cryptographic deduplication, EXIF orientation normalization, and standard RGB conversion prior to seeded partitioning and stochastic spatial-photometric augmentation. Experimental evaluation on a curated 14-image unique corpus partitioned into eight training, three validation, and three held-out test samples reveals a clear divergence between aggregate accuracy and probability calibration. Both architectures achieve identical held-out test accuracy of 66.67 percent and macro-averaged F1-score of 0.5556. However, the baseline network stops at epoch 4 with near-uniform output probabilities between 0.2907 and 0.3754, negative log-likelihood of 1.0694, and mean single-image CPU latency of 115.47 milliseconds. Frozen MobileNetV2 optimizes validation cross-entropy monotonically from 1.4874 to 0.9939 across eight epochs, lowers test negative log-likelihood by 40.5 percent to 0.6360, and achieves top-1 confidence up to 0.9362 at 146.73 milliseconds latency.
+\end{abstract}
+
+\begin{IEEEkeywords}
+agricultural computer vision, convolutional neural networks, data deduplication, postharvest quality grading, probability calibration, transfer learning
+\end{IEEEkeywords}
+
+\section{Introduction}
+
+Postharvest visual sorting is a primary determinant of economic value, storage longevity, and supply-chain safety in commercial onion (\textit{Allium cepa}) handling \cite{bhargava2021,kamilaris2018}. Manual inspection along packing lines relies on subjective human judgment that fatigues under repetitive throughput and varies across shifts and lighting environments \cite{cubero2011}. Automated optical sorting systems address this inconsistency by classifying individual bulbs according to external morphological and chromatic cues, specifically distinguishing sound produce from bulbs showing mechanical bruising, decay, or premature shoot emergence \cite{blasco2003,leemans2002}.
+
+Convolutional neural networks (CNNs) have largely replaced handcrafted color-histogram and shape-descriptor pipelines in agricultural vision because hierarchical convolutional filters capture complex surface textures without manual feature engineering \cite{kamilaris2018,mohanty2016,ferentinos2018}. Yet translating deep visual classifiers from large benchmark repositories to localized agricultural settings exposes a sharp tension. Large pretrained backbones contain millions of parameters that risk overfitting when training corpora contain only a handful of labeled bulbs per grade, whereas compact custom CNNs trained from scratch lack the low-level edge and texture priors needed to separate subtle skin lesions from varietal pigmentation \cite{yosinski2014,pan2010}. Furthermore, small web-sourced or field-captured image collections frequently suffer from mixed container formats such as JPEG, WebP, and AVIF, alongside accidental file duplication that silently leaks evaluation instances into training partitions \cite{barz2020,kaufman2012}.
+
+Most published postharvest deep learning evaluations report high headline accuracies on hundreds or thousands of controlled laboratory images while omitting how lightweight architectures behave under extreme low-shot constraints, heterogeneous encodings, and strict deduplication \cite{koirala2019,li2020}. Aggregate metrics such as top-1 accuracy often conceal collapsed minority-class recall and poorly calibrated softmax confidence scores \cite{guo2017,sokolova2009}. Understanding the optimization dynamics, probability calibration, and computational trade-offs between scratch-trained compact models and frozen pretrained representations in the ultra-small-sample regime remains an open practical question for early-stage agricultural deployment.
+
+This paper conducts an empirical comparative study of three-class onion quality grading (\textit{Acceptable}, \textit{Damaged}, and \textit{Sprouted}) under strict data hygiene and controlled training protocols. The primary contributions of this work are summarized below:
+\begin{itemize}
+\item We formalize a leakage-aware preprocessing and splitting protocol incorporating SHA-256 cryptographic deduplication, EXIF orientation correction, format unification, and minimum-support split guarantees suitable for small multi-format produce collections.
+\item We benchmark a 93,635-parameter three-block baseline CNN trained from scratch against a frozen ImageNet-pretrained MobileNetV2 transfer-learning model with 3,843 trainable head parameters under identical augmentation and early-stopping schedules.
+\item We analyze training loss trajectories, confusion structures, negative log-likelihood, Brier score, per-sample softmax margins, and CPU inference latencies to demonstrate why aggregate accuracy alone fails to distinguish collapsed predictions from feature-separated representations.
+\item We isolate class-specific error modes under severe sample scarcity and outline concrete dataset-scaling and calibration requirements before operational sorting deployment.
+\end{itemize}
+
+\section{Related Work}
+
+\subsection{Automated Postharvest Produce Inspection}
+Early automated fruit and vegetable sorting systems depended on deterministic thresholds over RGB and HSV color spaces, morphological roundness descriptors, and support vector machines \cite{blasco2003,leemans2002}. Cubero \textit{et al.} \cite{cubero2011} surveyed machine vision architectures for external produce grading and documented how specular highlights, stem orientation, and natural cultivar variation degrade rule-based segmentation. Bhargava and Bansal \cite{bhargava2021} similarly noted that handcrafted texture features struggle to generalize across varying skin defects without careful illumination calibration.
+
+Deep convolutional networks transformed agricultural inspection by learning invariant spatial representations directly from raw pixel arrays \cite{kamilaris2018}. Kamilaris and Prenafeta-Bold{\'u} \cite{kamilaris2018} reviewed forty deep learning studies across crop management and food grading, reporting consistent accuracy gains over classical classifiers alongside persistent bottlenecks in labeled sample availability. Subsequent domain studies applied deep convolutional architectures to leaf pathology and fruit detection \cite{mohanty2016,ferentinos2018,koirala2019}. While these investigations established strong upper bounds on large curated corpora, they rarely examined failure dynamics when per-class sample counts fall below ten unique bulbs.
+
+\subsection{Transfer Learning in Resource-Constrained Vision}
+Pan and Yang \cite{pan2010} formalized inductive transfer learning as the reuse of feature representations learned on a high-resource source domain to stabilize generalization on a low-resource target task. Yosinski \textit{et al.} \cite{yosinski2014} demonstrated empirically that early and intermediate convolutional layers extract generalizable edge and color-blob filters, whereas later layers specialize toward source label semantics. Freezing pretrained weights learned on ImageNet \cite{deng2009} and optimizing only a compact classification head therefore mitigates parameter explosion on small datasets \cite{pan2010,yosinski2014}.
+
+For embedded packing-line hardware and CPU-only inference environments, computational footprint restricts the viability of heavy backbones. Sandler \textit{et al.} \cite{sandler2018} introduced MobileNetV2, combining depthwise separable convolutions with inverted residual blocks and linear bottlenecks to reduce multiply-accumulate operations while preserving representational capacity. Combined with global average pooling \cite{lin2014} and dropout regularization \cite{srivastava2014}, frozen MobileNetV2 backbones offer a compact parameter budget for trainable heads. Nevertheless, domain mismatch between general natural-image categories and subtle agricultural bruising requires empirical verification rather than blind assumption \cite{li2020}.
+
+\subsection{Dataset Hygiene, Leakage, and Calibration}
+Data leakage between training and evaluation partitions artificially inflates benchmark scores and masks generalization failure \cite{kaufman2012}. In computer vision, Barz and Denzler \cite{barz2020} audited standard image benchmarks and discovered substantial duplicate and near-duplicate contamination between training and test splits, showing that purging duplicates lowers reported accuracy to realistic levels. Recht \textit{et al.} \cite{recht2019} similarly demonstrated that newly collected test sets expose non-trivial generalization gaps even when relative model rankings hold.
+
+Beyond top-1 accuracy, Sokolova and Lapalme \cite{sokolova2009} established that macro-averaged F1-score and per-class recall are essential when evaluating multi-class predictors with asymmetric error costs. Guo \textit{et al.} \cite{guo2017} further showed that modern neural networks frequently exhibit miscalibrated softmax probabilities that diverge from true empirical correctness likelihoods. Shorten and Khoshgoftaar \cite{shorten2019} reviewed geometric and photometric data augmentation as mechanisms to expand effective training diversity, though augmentation alone cannot synthesize unobserved defect morphologies when source counts are minimal. Our work integrates these methodological safeguards into a unified empirical benchmark.
+
+\section{Dataset and Preprocessing Methodology}
+
+\subsection{Problem Taxonomy and Corpus Properties}
+The visual grading task partitions onion images into three mutually exclusive surface-quality categories:
+\begin{enumerate}
+\item \textit{Acceptable}: intact outer tunic without visible mechanical cuts, severe bruising, mold, decay, or emerging shoots.
+\item \textit{Damaged}: visible physical lesions, crushed tissue, skin rot, or necrotic discoloration along the bulb surface.
+\item \textit{Sprouted}: visible vegetative shoot or root-plate emergence indicative of dormancy break.
+\end{enumerate}
+The raw acquisition corpus consists of 15 image files balanced nominally at 5 files per class. Inspection of container metadata revealed heterogeneous encodings across classes: \textit{Acceptable} contains three JPEG, one WebP, and one AVIF image spanning widths from 239 to 1,000 pixels and heights from 209 to 1,000 pixels; \textit{Damaged} comprises five WebP images ranging from 256 to 345 pixels in width and 219 to 234 pixels in height; \textit{Sprouted} comprises five WebP images ranging from 249 to 352 pixels in width and uniform 234-pixel height.
+
+\begin{table}[t]
+\centering
+\caption{Corpus Inventory Before and After Deduplication and Partitioning}
+\label{tab:dataset_schema}
+\footnotesize
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{@{}lcccccc@{}}
+\toprule
+Grade Class & Raw & Unique & Formats & Train & Val & Test \\
+\midrule
+Acceptable & 5 & 5 & JPEG, WebP, AVIF & 3 & 1 & 1 \\
+Damaged    & 5 & 4 & WebP             & 2 & 1 & 1 \\
+Sprouted   & 5 & 5 & WebP             & 3 & 1 & 1 \\
+\midrule
+Total      & 15 & 14 & Mixed $\rightarrow$ JPEG & 8 & 3 & 3 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Cryptographic Deduplication and Container Normalization}
+Standard deep learning directory loaders natively decode only a restricted subset of raster formats (JPEG, PNG, BMP, and GIF), silently skipping WebP and AVIF files unless normalized prior to training. Moreover, exact byte duplicates introduced during multi-batch curation create severe split leakage if assigned across training and evaluation partitions.
+
+To prevent both ingestion loss and split contamination, each image $x_i$ inside class directory $c \in \{0, 1, 2\}$ is hashed using SHA-256:
+\begin{equation}
+h(x_i) = \text{SHA256}(\text{bytes}(x_i)).
+\end{equation}
+Within each class, only the lexicographically first file per distinct digest $h(x_i)$ is retained. Auditing the raw corpus via (1) identified one exact byte-identical copy in \textit{Damaged} (digest prefix \texttt{C6E4E1A2}), reducing the deduplicated corpus from 15 raw files to 14 unique images (5 \textit{Acceptable}, 4 \textit{Damaged}, 5 \textit{Sprouted}).
+
+Each retained image is decoded, rotated according to embedded EXIF orientation tags, converted to three-channel RGB color space, and serialized as a standardized JPEG image at quality factor 95. This normalization eliminates channel mismatches such as alpha transparency and container decoding exclusions.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{assets/dataset_profile.png}
+\caption{Corpus profile after SHA-256 deduplication and normalization: (a) raw versus deduplicated train, validation, and test sample counts per grade; (b) spatial width-height distribution across JPEG, WebP, and AVIF sources relative to the 224-pixel target ingestion scale.}
+\label{fig:dataset_profile}
+\end{figure}
+
+\subsection{Minimum-Support Partitioning and Stochastic Augmentation}
+For a class with $n_c$ unique images, deterministic seeded shuffling ($\text{seed} = 42$) precedes partitioning into training, validation, and held-out test subsets. Standard proportional rounding ($\lfloor 0.15 n_c \rfloor$) collapses validation counts to zero whenever $n_c < 7$. To preserve non-empty evaluation partitions under small-sample constraints ($n_c \ge 3$), split cardinalities follow:
+\begin{align}
+n_{c,\text{val}} &= \max\bigl(1, \lfloor 0.15 n_c \rfloor\bigr), \\
+n_{c,\text{test}} &= \max\bigl(1, \lfloor 0.15 n_c \rfloor\bigr), \\
+n_{c,\text{train}} &= n_c - n_{c,\text{val}} - n_{c,\text{test}}.
+\end{align}
+As summarized in Table~\ref{tab:dataset_schema} and illustrated in Fig.~\ref{fig:dataset_profile}, applying (2)--(4) yields 8 training samples (3 \textit{Acceptable}, 2 \textit{Damaged}, 3 \textit{Sprouted}), 3 validation samples (1 per class), and 3 held-out test samples (1 per class). All samples are bilinearly resized to spatial dimensions $H \times W = 224 \times 224$ pixels.
+
+During training only, an in-graph stochastic augmentation operator $\mathcal{A}(\cdot)$ applies four label-preserving transformations sequentially to each mini-batch image: random horizontal reflection, random rotation within $\pm 0.08 \times 2\pi$ radians ($\pm 28.8^\circ$), random isotropic zoom within $\pm 10$ percent, and random contrast scaling within $\pm 10$ percent \cite{shorten2019}. Validation and held-out test batches bypass $\mathcal{A}(\cdot)$ completely to guarantee deterministic evaluation.
+
+\section{Proposed Methodology and Mathematical Formulation}
+
+\subsection{Baseline Compact Convolutional Network}
+Let $\mathbf{X} \in [0, 255]^{224 \times 224 \times 3}$ denote an input RGB image tensor. The baseline model $f_{\text{CNN}}(\mathbf{X}; \theta_1)$ first applies training-time augmentation $\tilde{\mathbf{X}} = \mathcal{A}(\mathbf{X})$ and linearly normalizes pixel intensities into the unit interval:
+\begin{equation}
+\mathbf{Z}^{(0)} = \frac{1}{255}\tilde{\mathbf{X}} \in [0, 1]^{224 \times 224 \times 3}.
+\end{equation}
+Three sequential spatial feature-extraction stages $l \in \{1, 2, 3\}$ with filter counts $C_l \in \{32, 64, 128\}$ process $\mathbf{Z}^{(0)}$ using $3 \times 3$ zero-padded convolutions, rectified linear unit (ReLU) activations \cite{nair2010}, and $2 \times 2$ non-overlapping max-pooling:
+\begin{equation}
+\mathbf{Z}^{(l)} = \text{MaxPool}_{2 \times 2}\!\left(\max\bigl(0, \mathbf{W}^{(l)} * \mathbf{Z}^{(l-1)} + \mathbf{b}^{(l)}\bigr)\right).
+\end{equation}
+Counting kernel weights $k^2 C_{l-1} C_l + C_l$ across the three $k=3$ stages ($C_0=3$) gives $896 + 18,496 + 73,856 = 93,248$ convolutional parameters. After stage $l=3$, tensor $\mathbf{Z}^{(3)} \in \mathbb{R}^{28 \times 28 \times 128}$ is compressed into a 128-dimensional channel descriptor via global average pooling \cite{lin2014}:
+\begin{equation}
+g_k = \frac{1}{H_3 W_3} \sum_{u=1}^{H_3} \sum_{v=1}^{W_3} Z^{(3)}_{u,v,k}, \quad k \in \{1, \dots, 128\},
+\end{equation}
+where $H_3 = W_3 = 28$. Dropout regularization $\mathbf{d} = \text{Drop}_{p}(\mathbf{g})$ with drop probability $p = 0.30$ suppresses co-adaptation \cite{srivastava2014}, followed by a linear projection ($128 \times 3 + 3 = 387$ parameters) and softmax normalization yielding class probabilities $\hat{\mathbf{y}} \in \Delta^{2}$ over $K=3$ grades:
+\begin{equation}
+\hat{y}_c = \frac{\exp(\mathbf{w}_c^\top \mathbf{d} + \beta_c)}{\sum_{j=1}^{K} \exp(\mathbf{w}_j^\top \mathbf{d} + \beta_j)}, \quad c \in \{1, 2, 3\}.
+\end{equation}
+This compact architecture comprises 12 layers and 93,635 total parameters, all updated during training.
+
+\subsection{Frozen MobileNetV2 Transfer-Learning Architecture}
+To evaluate inductive transfer under extreme sample scarcity, the second pipeline $f_{\text{MN2}}(\mathbf{X}; \theta_2)$ pairs an ImageNet-pretrained MobileNetV2 encoder \cite{sandler2018,deng2009} with a lightweight trainable classification head. Following stochastic augmentation $\tilde{\mathbf{X}} = \mathcal{A}(\mathbf{X})$, intensities are rescaled into the symmetric interval $[-1, 1]$ expected by MobileNetV2 batch-normalized inverted residuals:
+\begin{equation}
+\mathbf{U}^{(0)} = \frac{\tilde{\mathbf{X}}}{127.5} - 1.0 \in [-1, 1]^{224 \times 224 \times 3}.
+\end{equation}
+Implementing (9) as an explicit linear rescaling layer preserves exact numerical equivalence to standard MobileNetV2 preprocessing while avoiding serialization errors across execution environments.
+
+The convolutional backbone $\Phi_{\text{MN2}}(\cdot; \theta_{\text{pre}})$ consists of 17 inverted residual bottleneck blocks utilizing depthwise separable $3 \times 3$ convolutions and linear pointwise projections \cite{sandler2018}. All 2,257,984 backbone parameters $\theta_{\text{pre}}$ remain strictly frozen in inference mode during target optimization so running batch-normalization statistics from ImageNet are preserved rather than corrupted by small batch sizes ($B \le 8$). The final $7 \times 7 \times 1280$ feature tensor $\Phi_{\text{MN2}}(\mathbf{U}^{(0)})$ undergoes global average pooling to yield $\mathbf{h} \in \mathbb{R}^{1280}$, dropout regularization ($p = 0.30$), and a 3-way softmax dense head with 3,843 trainable parameters ($1280 \times 3 + 3$). Total parameter count equals 2,261,827, isolating optimization strictly to a low-dimensional linear decision boundary over pretrained visual features.
+
+\subsection{Optimization Objective and Evaluation Formulation}
+Both architectures minimize sparse categorical cross-entropy over integer ground-truth labels $y_i \in \{0, 1, 2\}$ across mini-batch size $N_b$:
+\begin{equation}
+\mathcal{L}(\theta) = -\frac{1}{N_b} \sum_{i=1}^{N_b} \log \hat{y}_{i, y_i}(\mathbf{X}_i; \theta).
+\end{equation}
+Parameters update via the Adam adaptive moment optimizer \cite{kingma2015} at learning rate $\eta = 10^{-3}$ ($\beta_1 = 0.9$, $\beta_2 = 0.999$). To curb variance-driven overfitting on small validation sets, early stopping monitors validation cross-entropy $\mathcal{L}_{\text{val}}$ at each epoch with patience $\tau = 3$ and restores the checkpoint achieving minimum $\mathcal{L}_{\text{val}}$.
+
+Evaluation reports aggregate accuracy, per-class precision $P_c$, recall $R_c$, class-specific $F_{1,c}$, and macro-averaged $F_1$ \cite{sokolova2009}:
+\begin{align}
+F_{1,c} &= \frac{2 P_c R_c}{P_c + R_c}, \\
+\text{Macro-}F_1 &= \frac{1}{K} \sum_{c=1}^{K} F_{1,c}.
+\end{align}
+Because small test sets can produce tied accuracy scores across distinct confidence regimes, we also compute the top-1 confidence margin $\Delta_i = \hat{y}_{i, \hat{c}_i} - \max_{j \neq \hat{c}_i} \hat{y}_{i, j}$, empirical negative log-likelihood (NLL), and multi-class Brier score:
+\begin{equation}
+\text{BS} = \frac{1}{N_{\text{test}}} \sum_{i=1}^{N_{\text{test}}} \sum_{c=1}^{K} \bigl(\hat{y}_{i,c} - \mathbb{I}[y_i = c]\bigr)^2,
+\end{equation}
+where $\mathbb{I}[\cdot]$ denotes the indicator function, alongside single-sample CPU inference latency.
+
+\section{Experimental Setup and Evaluation Protocol}
+
+All experiments were executed reproducibly using fixed global pseudo-random seeds ($\text{seed} = 42$) across dataset shuffling, augmentation, and weight initialization. Training mini-batch size was set to 16 (yielding one full gradient update per epoch over the 8-sample training split), with a maximum budget of 8 epochs per architecture and validation-loss checkpointing. Evaluation runs exclusively on the untouched 3-sample held-out test partition using the best validation checkpoint saved for each model.
+
+\begin{table}[t]
+\centering
+\caption{Architectural and Training Configuration Summary}
+\label{tab:hyperparams}
+\footnotesize
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{@{}lcc@{}}
+\toprule
+Configuration Parameter & Small CNN (Baseline) & MobileNetV2 (Transfer) \\
+\midrule
+Input Resolution        & $224 \times 224 \times 3$ & $224 \times 224 \times 3$ \\
+Intensity Scaling       & $[0, 1]$ & $[-1, 1]$ \\
+Backbone Initialization & Random (Glorot) & ImageNet (Frozen) \\
+Total Parameters        & 93,635 & 2,261,827 \\
+Trainable Parameters    & 93,635 & 3,843 \\
+Non-Trainable Params    & 0 & 2,257,984 \\
+Dropout Rate ($p$)      & 0.30 & 0.30 \\
+Optimizer / LR          & Adam / $10^{-3}$ & Adam / $10^{-3}$ \\
+Loss Function           & Sparse Cross-Entropy & Sparse Cross-Entropy \\
+Batch Size / Max Epochs & 16 / 8 & 16 / 8 \\
+Early Stopping          & Val Loss (Patience 3) & Val Loss (Patience 3) \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Table~\ref{tab:hyperparams} details the matched experimental configurations. For deployment-oriented computational profiling, single-image inference latency was measured across 10 consecutive forward passes on a $1 \times 224 \times 224 \times 3$ float32 tensor after one warm-up graph invocation to exclude initialization overhead.
+
+\section{Experimental Results and Discussion}
+
+\subsection{Optimization Dynamics and Early Stopping Behavior}
+Figure~\ref{fig:training_dynamics} and Table~\ref{tab:epoch_dynamics} trace training and validation convergence across both architectures. Despite matching optimizer and augmentation settings, optimization trajectories diverge sharply between random initialization and pretrained feature transfer.
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=0.92\textwidth]{assets/training_dynamics.png}
+\caption{Training and validation trajectories: (a) sparse cross-entropy loss with best validation checkpoints circled at epoch 1 for Small CNN and epoch 8 for MobileNetV2; (b) epoch-wise classification accuracy.}
+\label{fig:training_dynamics}
+\end{figure*}
+
+For the baseline Small CNN, training loss declined modestly from 1.1060 at epoch 1 to 1.0208 at epoch 4 while training accuracy rose from 0.2500 to 0.5000. However, validation loss increased monotonically from 1.11625 at epoch 1 to 1.1572 at epoch 4, and validation accuracy remained stagnant at 0.3333 (1 of 3 correct). Early stopping terminated optimization at epoch 4 and restored the epoch 1 checkpoint. Three randomly initialized convolutional blocks cannot extract generalizable surface defect features from eight training bulbs without immediate validation degradation.
+
+\begin{table*}[t]
+\centering
+\caption{Epoch-Wise Training and Validation Metrics for Baseline and Transfer Models}
+\label{tab:epoch_dynamics}
+\footnotesize
+\setlength{\tabcolsep}{6pt}
+\begin{tabular}{@{}ccccccccc@{}}
+\toprule
+ & \multicolumn{4}{c}{Small CNN (Baseline)} & \multicolumn{4}{c}{MobileNetV2 (Transfer)} \\
+\cmidrule(lr){2-5} \cmidrule(lr){6-9}
+Epoch & Train Loss & Train Acc & Val Loss & Val Acc & Train Loss & Train Acc & Val Loss & Val Acc \\
+\midrule
+1 & 1.1060 & 0.2500 & \textbf{1.1163} & 0.3333 & 1.4922 & 0.3750 & 1.4874 & 0.3333 \\
+2 & 1.0909 & 0.3750 & 1.1343 & 0.3333 & 1.2389 & 0.3750 & 1.3223 & 0.3333 \\
+3 & 1.0308 & 0.3750 & 1.1433 & 0.3333 & 0.9551 & 0.7500 & 1.1979 & 0.3333 \\
+4 & 1.0208 & 0.5000 & 1.1572 & 0.3333 & 0.6405 & 0.8750 & 1.1187 & \textbf{0.6667} \\
+5 & -- & -- & -- & -- & 0.7208 & 0.6250 & 1.0722 & \textbf{0.6667} \\
+6 & -- & -- & -- & -- & 0.6621 & 0.7500 & 1.0387 & 0.3333 \\
+7 & -- & -- & -- & -- & 0.2829 & \textbf{1.0000} & 1.0170 & 0.3333 \\
+8 & -- & -- & -- & -- & 0.3907 & 0.8750 & \textbf{0.9939} & 0.3333 \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+Conversely, frozen MobileNetV2 demonstrated monotonic validation cross-entropy reduction across all eight epochs, falling from 1.4874 at epoch 1 to 0.9939 at epoch 8 (a 33.18 percent relative loss reduction). Training accuracy reached 1.0000 at epoch 7 (training loss 0.2829), and validation accuracy peaked at 0.6667 during epochs 4 and 5 before reverting to 0.3333 as logits continued sharpening around the single validation \textit{Damaged} sample. Because validation cross-entropy improved in every epoch, checkpointing retained epoch 8 weights.
+
+This divergence between validation accuracy peak (epochs 4 and 5, validation loss 1.1187 and 1.0722) and validation cross-entropy minimum (epoch 8, validation loss 0.9939) exposes a subtle checkpoint-selection sensitivity under three-sample validation. On small validation sets, continuous cross-entropy can keep decreasing even as discrete argmax accuracy fluctuates by 33.33 percentage points on a single borderline sample, whereas early stopping triggered at epoch 4 on the baseline CNN froze weights before feature adaptation could occur. Monitoring composite validation criteria or multi-fold cross-validation therefore becomes necessary as corpus scale grows.
+
+\subsection{Held-Out Test Benchmark and Per-Class Metrics}
+Table~\ref{tab:test_benchmark} reports overall held-out test metrics, calibration statistics, and computational efficiency for both models, while Table~\ref{tab:per_class} breaks down precision, recall, and F1-score by grade category.
+
+\begin{table}[t]
+\centering
+\caption{Held-Out Test Benchmark, Probabilistic Error, and CPU Latency}
+\label{tab:test_benchmark}
+\footnotesize
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{@{}lcc@{}}
+\toprule
+Evaluation Metric ($n_{\text{test}} = 3$) & Small CNN & MobileNetV2 \\
+\midrule
+Test Accuracy            & 0.6667 & 0.6667 \\
+Macro-Averaged Precision & 0.5000 & 0.5000 \\
+Macro-Averaged Recall    & 0.6667 & 0.6667 \\
+Macro-Averaged F1-Score  & 0.5556 & 0.5556 \\
+Weighted-Avg F1-Score    & 0.5556 & 0.5556 \\
+Test Neg. Log-Likelihood & 1.0694 & 0.6360 \\
+Multi-Class Brier Score  & 0.6466 & 0.3822 \\
+Mean Top-1 Confidence    & 0.3664 & 0.7571 \\
+Mean Margin ($\Delta$)   & 0.0457 & 0.6258 \\
+Epochs Executed          & 4      & 8      \\
+CPU Latency (ms)         & $115.47 \pm 53.81$ & $146.73 \pm 41.30$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table*}[t]
+\centering
+\caption{Per-Class Held-Out Test Performance Breakdown Across Grade Categories}
+\label{tab:per_class}
+\footnotesize
+\setlength{\tabcolsep}{8pt}
+\begin{tabular}{@{}lcccccc@{}}
+\toprule
+ & \multicolumn{3}{c}{Small CNN (Baseline)} & \multicolumn{3}{c}{MobileNetV2 (Transfer)} \\
+\cmidrule(lr){2-4} \cmidrule(lr){5-7}
+Class Grade & Precision & Recall & F1-Score & Precision & Recall & F1-Score \\
+\midrule
+Acceptable ($n=1$) & 0.5000 & 1.0000 & 0.6667 & 1.0000 & 1.0000 & 1.0000 \\
+Damaged ($n=1$)    & 0.0000 & 0.0000 & 0.0000 & 0.0000 & 0.0000 & 0.0000 \\
+Sprouted ($n=1$)   & 1.0000 & 1.0000 & 1.0000 & 0.5000 & 1.0000 & 0.6667 \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+At first glance, both pipelines appear equivalent on aggregate test metrics: each achieves 66.67 percent accuracy (2 of 3 correct) and 0.5556 macro-F1. However, per-class inspection and probability analysis expose substantial behavioral differences. Both models record 0.0000 precision and 0.0000 recall on \textit{Damaged}, directly reflecting the fact that SHA-256 deduplication left only 2 \textit{Damaged} training images versus 3 each for \textit{Acceptable} and \textit{Sprouted}. Furthermore, the two models misclassify the held-out \textit{Damaged} bulb into different categories, as shown in Fig.~\ref{fig:confusion_comparison}. The baseline Small CNN assigns \textit{Damaged} to \textit{Acceptable}, yielding 0.5000 precision on \textit{Acceptable} and 1.0000 precision on \textit{Sprouted}. MobileNetV2 instead classifies \textit{Acceptable} cleanly (precision 1.0000, recall 1.0000, F1 1.0000) and maps the \textit{Damaged} bulb to \textit{Sprouted} (reducing \textit{Sprouted} precision to 0.5000).
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{assets/confusion_comparison.png}
+\caption{Confusion matrices on the deduplicated held-out test set ($n = 3$): (a) baseline Small CNN misclassifies the Damaged bulb as Acceptable; (b) MobileNetV2 isolates Acceptable cleanly while confusing Damaged with Sprouted.}
+\label{fig:confusion_comparison}
+\end{figure}
+
+\subsection{Probability Margins, Calibration, and Latency Trade-Offs}
+Examining the full softmax probability vectors in Table~\ref{tab:test_probs} and Fig.~\ref{fig:calibration_latency} explains why accuracy ties obscure representational quality. Because the baseline Small CNN reverted to its epoch 1 checkpoint, its test probability distributions stay tightly clustered near the three-class uniform baseline ($1/3 \approx 0.3333$). Specifically, top-1 predicted probabilities span only 0.3579 (\textit{Sprouted}) to 0.3754 (\textit{Acceptable}), with a mean top-1 to top-2 margin of just $\Delta = 0.0457$. On the \textit{Damaged} test sample, Small CNN assigns $[0.3659, 0.3009, 0.3332]$, barely favoring \textit{Acceptable} over \textit{Sprouted} by 0.0327. That flat output distribution yields a test negative log-likelihood of 1.0694 (near $\log 3 = 1.0986$) and Brier score of 0.6466, indicating minimal class separation and extreme sensitivity to random weight perturbation.
+
+\begin{table}[t]
+\centering
+\caption{Sample-Level Held-Out Test Softmax Probability Vectors}
+\label{tab:test_probs}
+\footnotesize
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{@{}lcccc@{}}
+\toprule
+Model & True Grade & $P(\text{Acceptable})$ & $P(\text{Damaged})$ & $P(\text{Sprouted})$ \\
+\midrule
+Small CNN   & Acceptable & \textbf{0.3754} & 0.2907 & 0.3339 \\
+Small CNN   & Damaged    & \textbf{0.3659} & 0.3009 & 0.3332 \\
+Small CNN   & Sprouted   & 0.3492 & 0.2929 & \textbf{0.3579} \\
+\midrule
+MobileNetV2 & Acceptable & \textbf{0.9362} & 0.0446 & 0.0192 \\
+MobileNetV2 & Damaged    & 0.1551 & 0.2224 & \textbf{0.6225} \\
+MobileNetV2 & Sprouted   & 0.1369 & 0.1505 & \textbf{0.7126} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{assets/calibration_latency.png}
+\caption{Confidence separation and computational footprint: (a) top-1 softmax probability relative to the 0.33 uniform baseline across held-out test samples; (b) single-image CPU inference latency (mean $\pm$ standard deviation over 10 runs) paired with total parameter count.}
+\label{fig:calibration_latency}
+\end{figure}
+
+In contrast, ImageNet-pretrained MobileNetV2 produces sharp probability separation on correctly recognized grades: $P(\text{Acceptable}) = 0.9362$ for the true \textit{Acceptable} bulb (margin $\Delta = 0.8916$) and $P(\text{Sprouted}) = 0.7126$ for the true \textit{Sprouted} bulb (margin $\Delta = 0.5621$). Across all three test bulbs, MobileNetV2 reduces negative log-likelihood by 40.5 percent (from 1.0694 to 0.6360) and lowers the multi-class Brier score by 40.9 percent (from 0.6466 to 0.3822). On the misclassified \textit{Damaged} sample, MobileNetV2 assigns $P(\text{Sprouted}) = 0.6225$ versus $P(\text{Damaged}) = 0.2224$, reflecting two structural causes: only two training instances represented \textit{Damaged} morphology, and dark necrotic regions with jagged peel tears share high-frequency edge cues with dried shoot tips under low-resolution WebP compression ($300 \times 234$ pixels). Notably, MobileNetV2 achieves this feature separation at a modest latency penalty of 31.26 milliseconds per image on CPU (146.73 ms versus 115.47 ms for Small CNN), corresponding to roughly 6.8 frames per second without GPU acceleration or quantization.
+
+\section{Limitations, Ethical Considerations, and Future Research Directions}
+
+Several experimental constraints bound the interpretation of these findings. First, the deduplicated corpus contains only 14 unique photographs across three classes, leaving 3 samples in validation and 3 in held-out testing. At this sample scale, a single test misclassification shifts overall accuracy by 33.33 percentage points and collapses per-class F1 to zero. Consequently, the empirical results characterize early optimization behavior and failure diagnostics under extreme scarcity rather than deployable sorting accuracy. Second, raw \textit{Acceptable} samples include high-resolution JPEGs ($1000 \times 1000$ pixels), whereas \textit{Damaged} and \textit{Sprouted} consist exclusively of lower-resolution WebP images ($249$ to $352$ pixels wide). Although bilinear resampling standardizes spatial input dimensions to $224 \times 224$ pixels, subtle compression artifacts and background correlations across acquisition sources can introduce spurious cues that transfer backbones exploit \cite{recht2019}. Third, external RGB photography assesses superficial appearance only and cannot detect internal basal rot, chemical contamination, or latent shelf-life decay, which require near-infrared or X-ray modalities \cite{bhargava2021}.
+
+From an operational ethics perspective, deploying an uncalibrated low-shot classifier in agricultural procurement risks unfair batch rejection, food waste, or economic disputes between growers and buyers. Softmax confidence scores, particularly when elevated on out-of-distribution defects as observed on the \textit{Damaged} test sample ($P = 0.6225$ for \textit{Sprouted}), must not be treated as calibrated statistical certainty \cite{guo2017}. Any grading prototype should operate strictly as a human-in-the-loop decision aid with clear manual verification protocols.
+
+Future research should prioritize four concrete extensions:
+\begin{enumerate}
+\item Expanding acquisition to at least several hundred distinct bulbs per grade across multiple cultivars, backgrounds, and camera sensors while grouping multi-angle photos of the same physical bulb into identical partitions to eliminate near-duplicate leakage \cite{barz2020}.
+\item Applying class-weighted cross-entropy or focal loss alongside controlled partial fine-tuning of upper MobileNetV2 inverted residual blocks once training cardinality supports safe batch-normalization updates.
+\item Incorporating post-hoc temperature scaling \cite{guo2017} on an expanded validation split and gradient-weighted class activation mapping to verify that predictions attend to bulb lesions and shoots rather than background textures.
+\item Benchmarking int8 post-training quantization to reduce single-image CPU inference latency below 50 milliseconds for conveyor-belt edge controllers.
+\end{enumerate}
+
+\section{Conclusion}
+
+This study presented an empirical comparison of a 93,635-parameter compact CNN and a frozen ImageNet-pretrained MobileNetV2 classifier for three-class visual onion quality grading under strict deduplication and extreme sample scarcity. Enforcing SHA-256 duplicate removal, EXIF orientation normalization, container unification, and minimum-support partitioning prevented split contamination and format dropouts across heterogeneous JPEG, WebP, and AVIF sources. Although both models recorded 66.67 percent held-out test accuracy and 0.5556 macro-F1 due to zero recall on the two-sample-trained \textit{Damaged} class, optimization and probabilistic calibration diagnostics exposed a decisive architectural gap. The scratch-trained CNN halted at epoch 4 with near-uniform test probabilities (0.2907 to 0.3754) and 1.0694 negative log-likelihood, whereas frozen MobileNetV2 monotonically reduced validation loss across eight epochs, cut test negative log-likelihood to 0.6360, and separated \textit{Acceptable} and \textit{Sprouted} test instances with confidence scores of 0.9362 and 0.7126 at a 31.26 ms CPU latency overhead. Expanding balanced, multi-cultivar image acquisition and applying post-hoc probability calibration represent the necessary next steps toward field-ready automated bulb sorting.
+
+\section*{Acknowledgment}
+
+The author gratefully acknowledges the Department of Computer Science and Engineering at Lovely Professional University for supporting the research environment and open-source scientific libraries used in this study.
+
+\begin{thebibliography}{99}
+
+\bibitem{bhargava2021}
+A. Bhargava and A. Bansal, ``Fruits and vegetables quality evaluation using computer vision: A review,'' \textit{J. King Saud Univ. Comput. Inf. Sci.}, vol. 33, no. 3, pp. 243--257, 2021.
+
+\bibitem{kamilaris2018}
+A. Kamilaris and F. X. Prenafeta-Bold{\'u}, ``Deep learning in agriculture: A survey,'' \textit{Comput. Electron. Agric.}, vol. 147, pp. 70--90, 2018.
+
+\bibitem{cubero2011}
+S. Cubero, N. Aleixos, E. Molt{\'o}, J. G{\'o}mez-Sanchis, and J. Blasco, ``Advances in machine vision applications for automatic inspection and quality evaluation of fruits and vegetables,'' \textit{Food Bioprocess Technol.}, vol. 4, no. 4, pp. 487--504, 2011.
+
+\bibitem{blasco2003}
+J. Blasco, N. Aleixos, and E. Molt{\'o}, ``Machine vision system for automatic quality grading of fruit,'' \textit{Biosyst. Eng.}, vol. 85, no. 4, pp. 415--423, 2003.
+
+\bibitem{leemans2002}
+V. Leemans, H. Magein, and M.-F. Destain, ``On-line fruit grading according to their external quality using machine vision,'' \textit{Biosyst. Eng.}, vol. 83, no. 4, pp. 397--404, 2002.
+
+\bibitem{mohanty2016}
+S. P. Mohanty, D. P. Hughes, and M. Salath{\'e}, ``Using deep learning for image-based plant disease detection,'' \textit{Frontiers Plant Sci.}, vol. 7, art. no. 1419, 2016.
+
+\bibitem{ferentinos2018}
+K. P. Ferentinos, ``Deep learning models for plant disease detection and diagnosis,'' \textit{Comput. Electron. Agric.}, vol. 145, pp. 311--318, 2018.
+
+\bibitem{yosinski2014}
+J. Yosinski, J. Clune, Y. Bengio, and H. Lipson, ``How transferable are features in deep neural networks?'' in \textit{Adv. Neural Inf. Process. Syst. (NIPS)}, 2014, pp. 3320--3328.
+
+\bibitem{pan2010}
+S. J. Pan and Q. Yang, ``A survey on transfer learning,'' \textit{IEEE Trans. Knowl. Data Eng.}, vol. 22, no. 10, pp. 1345--1359, Oct. 2010.
+
+\bibitem{barz2020}
+B. Barz and J. Denzler, ``Do we train on test data? Purging CIFAR of near-duplicates,'' \textit{J. Imaging}, vol. 6, no. 6, art. no. 41, pp. 1--8, 2020.
+
+\bibitem{kaufman2012}
+S. Kaufman, S. Rosset, C. Perlich, and O. Stitelman, ``Leakage in data mining: Formulation, detection, and avoidance,'' \textit{ACM Trans. Knowl. Discov. Data}, vol. 6, no. 4, art. no. 15, pp. 1--21, Dec. 2012.
+
+\bibitem{koirala2019}
+A. Koirala, K. B. Walsh, Z. Wang, and C. McCarthy, ``Deep learning: Method overview and review of use for fruit detection and yield estimation,'' \textit{Comput. Electron. Agric.}, vol. 162, pp. 219--234, 2019.
+
+\bibitem{li2020}
+Z. Li \textit{et al.}, ``A solanaceae disease recognition model based on SE-Inception,'' \textit{Comput. Electron. Agric.}, vol. 178, art. no. 105792, 2020.
+
+\bibitem{guo2017}
+C. Guo, G. Pleiss, Y. Sun, and K. Q. Weinberger, ``On calibration of modern neural networks,'' in \textit{Proc. Int. Conf. Mach. Learn. (ICML)}, 2017, pp. 1321--1330.
+
+\bibitem{sokolova2009}
+M. Sokolova and G. Lapalme, ``A systematic analysis of performance measures for classification tasks,'' \textit{Inf. Process. Manage.}, vol. 45, no. 4, pp. 427--437, 2009.
+
+\bibitem{deng2009}
+J. Deng \textit{et al.}, ``ImageNet: A large-scale hierarchical image database,'' in \textit{Proc. IEEE Conf. Comput. Vis. Pattern Recognit. (CVPR)}, 2009, pp. 248--255.
+
+\bibitem{sandler2018}
+M. Sandler, A. Howard, M. Zhu, A. Zhmoginov, and L.-C. Chen, ``MobileNetV2: Inverted residuals and linear bottlenecks,'' in \textit{Proc. IEEE/CVF Conf. Comput. Vis. Pattern Recognit. (CVPR)}, 2018, pp. 4510--4520.
+
+\bibitem{lin2014}
+M. Lin, Q. Chen, and S. Yan, ``Network in network,'' in \textit{Proc. Int. Conf. Learn. Represent. (ICLR)}, 2014.
+
+\bibitem{srivastava2014}
+N. Srivastava, G. Hinton, A. Krizhevsky, I. Sutskever, and R. Salakhutdinov, ``Dropout: A simple way to prevent neural networks from overfitting,'' \textit{J. Mach. Learn. Res.}, vol. 15, no. 56, pp. 1929--1958, 2014.
+
+\bibitem{recht2019}
+B. Recht, R. Roelofs, L. Schmidt, and V. Shankar, ``Do ImageNet classifiers generalize to ImageNet?'' in \textit{Proc. Int. Conf. Mach. Learn. (ICML)}, 2019, pp. 5389--5400.
+
+\bibitem{shorten2019}
+C. Shorten and T. M. Khoshgoftaar, ``A survey on image data augmentation for deep learning,'' \textit{J. Big Data}, vol. 6, art. no. 60, pp. 1--48, 2019.
+
+\bibitem{nair2010}
+V. Nair and G. E. Hinton, ``Rectified linear units improve restricted Boltzmann machines,'' in \textit{Proc. Int. Conf. Mach. Learn. (ICML)}, 2010, pp. 807--814.
+
+\bibitem{kingma2015}
+D. P. Kingma and J. Ba, ``Adam: A method for stochastic optimization,'' in \textit{Proc. Int. Conf. Learn. Represent. (ICLR)}, 2015.
+
+\end{thebibliography}
+
+\end{document}
