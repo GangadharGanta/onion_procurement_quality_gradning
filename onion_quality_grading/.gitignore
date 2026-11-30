@@ -1,0 +1,7 @@
+.venv/
+__pycache__/
+data/split/
+models/*.keras
+outputs/*
+!outputs/.gitkeep
+.streamlit/
