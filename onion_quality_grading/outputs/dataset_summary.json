@@ -1,0 +1,17 @@
+{
+  "train": {
+    "Acceptable": 3,
+    "Damaged": 2,
+    "Sprouted": 3
+  },
+  "val": {
+    "Acceptable": 1,
+    "Damaged": 1,
+    "Sprouted": 1
+  },
+  "test": {
+    "Acceptable": 1,
+    "Damaged": 1,
+    "Sprouted": 1
+  }
+}

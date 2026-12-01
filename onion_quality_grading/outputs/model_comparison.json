@@ -1,0 +1,18 @@
+[
+  {
+    "model": "small_cnn",
+    "test_accuracy": 0.6666666666666666,
+    "macro_f1": 0.5555555555555555,
+    "test_images": 3,
+    "epochs_trained": 4,
+    "architecture_name": "small_cnn"
+  },
+  {
+    "model": "mobilenetv2",
+    "test_accuracy": 0.6666666666666666,
+    "macro_f1": 0.5555555555555555,
+    "test_images": 3,
+    "epochs_trained": 8,
+    "architecture_name": "mobilenetv2_imagenet"
+  }
+]
